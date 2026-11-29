@@ -2,16 +2,19 @@
 #include <algorithm>
 #include <iostream>
 
+#ifndef _WIN32
+#include <sys/select.h>
+#endif
+
 void Broker::start(int port)
 {
     m_running = true;
-    std::thread(&Broker::acceptLoop, this, port).detach();
+    m_acceptThread = std::thread(&Broker::acceptLoop, this, port);
 }
 
 void Broker::acceptLoop(int port)
 {
-    Socket listener;
-    if (!listener.create() || !listener.bind(port) || !listener.listen())
+    if (!m_listener.create() || !m_listener.bind(port) || !m_listener.listen())
     {
         std::cerr << "[Broker] Failed to start listener on port " << port << std::endl;
         return;
@@ -21,15 +24,34 @@ void Broker::acceptLoop(int port)
 
     while (m_running)
     {
-        SocketHandle raw_handle = listener.accept();
-        if (raw_handle != INVALID_SOCKET)
+        SocketHandle handle = m_listener.get_handle();
+        if (!IS_VALIDSOCKET(handle))
         {
+            break;
+        }
+
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(handle, &fds);
+        timeval tv{0, 100000}; // 100ms timeout
+        int sel = select(static_cast<int>(handle) + 1, &fds, nullptr, nullptr, &tv);
+        if (sel <= 0)
+        {
+            continue;
+        }
+
+        if (FD_ISSET(handle, &fds))
+        {
+            SocketHandle raw_handle = m_listener.accept();
+            if (raw_handle != INVALID_SOCKET)
             {
-                std::lock_guard<std::mutex> lock(m_peersMutex);
-                m_peers[raw_handle] = std::make_shared<Socket>(raw_handle);
+                {
+                    std::lock_guard<std::mutex> lock(m_peersMutex);
+                    m_peers[raw_handle] = std::make_shared<Socket>(raw_handle);
+                }
+                std::thread(&Broker::clientLoop, this, raw_handle).detach();
+                LOG_DEBUG("New client connected: " << raw_handle);
             }
-            std::thread(&Broker::clientLoop, this, raw_handle).detach();
-            LOG_DEBUG("New client connected: " << raw_handle);
         }
     }
 }
@@ -137,6 +159,12 @@ void Broker::removeClient(SocketHandle handle)
 void Broker::stop()
 {
     m_running = false;
+    m_listener.close();
+    if (m_acceptThread.joinable())
+    {
+        m_acceptThread.join();
+    }
+
     std::lock_guard<std::mutex> lock(m_peersMutex);
     for (auto const& [handle, socket] : m_peers)
     {

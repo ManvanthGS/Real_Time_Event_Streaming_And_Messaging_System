@@ -1,6 +1,6 @@
-#include "network/socket.hpp"
-#include "protocol/framing.hpp"
+#include "transport/tcp_transport.hpp"
 #include <iostream>
+#include <memory>
 #include <string>
 
 int main(int argc, char* argv[])
@@ -15,14 +15,13 @@ int main(int argc, char* argv[])
     int port = std::stoi(argv[2]);
     std::string topic = argv[3];
 
-    Socket sock;
-    if (!sock.create() || !sock.connect(ip, port))
+    std::unique_ptr<messaging::ITransport> transport = std::make_unique<messaging::TcpTransport>();
+    if (!transport->connect(ip, port))
     {
         std::cerr << "Failed to connect to broker at " << ip << ":" << port << "\n";
         return 1;
     }
 
-    FramedSocket framed(sock);
     std::cout << "Connected. Type messages to publish to [" << topic << "]. Type 'quit' to exit.\n";
 
     std::string line;
@@ -34,14 +33,18 @@ int main(int argc, char* argv[])
             break;
         }
 
-        if (line.empty()) continue;
+        if (line.empty())
+        {
+            continue;
+        }
 
-        if (!framed.send_message(MessageType::PUBLISH, topic, line))
+        if (!transport->publish(topic, line))
         {
             std::cerr << "Connection to broker lost.\n";
             break;
         }
     }
 
+    transport->disconnect();
     return 0;
 }

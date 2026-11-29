@@ -22,9 +22,9 @@ protocol — is built and understood from first principles.
 | Phase | Goal | Status |
 |---|---|---|
 | **Phase 0** | Foundation — fix all correctness bugs | ✅ Complete |
-| **Phase 1** | Broker core — topic routing (SUBSCRIBE / PUBLISH / DATA) | ✅ **Complete** |
-| **Phase 2** | Transport abstraction & Baseline TCP Benchmarking | 🔲 Next |
-| **Phase 3** | TCP Optimization: Event Loops (`epoll`/`IOCP`) | 🔲 Planned |
+| **Phase 1** | Broker core — topic routing (SUBSCRIBE / PUBLISH / DATA) | ✅ Complete |
+| **Phase 2** | Transport abstraction & Baseline TCP Benchmarking | ✅ **Complete** |
+| **Phase 3** | TCP Optimization: Event Loops (`epoll`/`IOCP`) | 🔲 Next |
 | **Phase 4** | TCP Optimization: Lock-Free Ring Buffers | 🔲 Planned |
 | **Phase 5** | Brokerless Strategy: UDP Multicast | 🔲 Planned |
 | **Phase 6** | UDP Reliability Layer (Sequence numbers, NAKs) | 🔲 Planned |
@@ -145,13 +145,56 @@ Concepts learned during Phase 1 are detailed in `knowledge_base/phase_1/`:
 
 ---
 
+## ✅ Phase 2 — Transport Abstraction & Baseline Benchmarking
+
+Phase 2 decoupled application logic from the underlying network protocols and established our ground-truth performance baseline.
+
+### What Was Built in Phase 2
+
+1. **Transport Abstraction (`ITransport`)**: Created a protocol-agnostic abstract interface (`include/transport/itransport.hpp`) providing `connect()`, `disconnect()`, `publish()`, `subscribe()`, `poll()`, and `start()`.
+2. **`TcpTransport` Implementation**: Encapsulated TCP socket management, framed binary serialization, thread-safe publishing, and topic callback routing.
+3. **Decoupled Producers and Consumers**: Refactored `producer_main.cpp` and `consumer_main.cpp` to code directly against `ITransport` rather than raw sockets or framing adapters.
+4. **Clean Broker Lifecycle**: Fixed the blocking accept loop in `Broker` using a non-blocking `select()` timeout check, making `Broker::stop()` cleanly joinable in under 100ms.
+5. **High-Precision Benchmarking Suite**:
+   - `tcp_latency_benchmark`: Measures round-trip time (RTT) across 10,000 iterations per payload size, calculating min, p50, p90, p99, p99.9, and max.
+   - `tcp_throughput_benchmark`: Stresses the broker with continuous streams of up to 50,000 messages to measure sustained msg/s and MB/s bandwidth.
+
+### Phase 2 Empirical Baseline Performance
+
+**Latency Baseline (`linux-release`, -O3, 10,000 runs):**
+| Payload Size | Min Latency | p50 (Median) | p90 | p99 (Tail) | p99.9 | Mean |
+|---|---|---|---|---|---|---|
+| **64 Bytes** | 155.10 μs | **224.00 μs** | 337.50 μs | **794.20 μs** | 2,034.90 μs | 258.14 μs |
+| **256 Bytes** | 74.40 μs | **233.40 μs** | 362.80 μs | **877.10 μs** | 1,977.50 μs | 272.69 μs |
+| **1,024 Bytes** | 166.30 μs | **233.30 μs** | 341.70 μs | **599.10 μs** | 1,223.60 μs | 258.97 μs |
+
+**Throughput Baseline (`linux-release`, -O3):**
+| Payload Size | Count | Throughput | Bandwidth | Avg Time/Msg |
+|---|---|---|---|---|
+| **64 Bytes** | 50,000 | **207,759 msg/s** | 12.68 MB/s | 4.81 μs |
+| **256 Bytes** | 50,000 | **217,175 msg/s** | 53.02 MB/s | 4.60 μs |
+| **1,024 Bytes** | 30,000 | **163,489 msg/s** | 159.66 MB/s | 6.12 μs |
+| **8,192 Bytes** | 10,000 | **97,879 msg/s** | **764.68 MB/s** | 10.22 μs |
+
+### Knowledge Base Entries Created (Phase 2)
+
+- `01_transport_abstraction.md`: `ITransport` design, dynamic vs static polymorphism, push vs pull event dispatching.
+- `02_measuring_latency.md`: Latency distributions, p50/p90/p99 percentiles, Coordinated Omission, monotonic clocks vs rdtsc.
+- `03_baseline_performance_analysis.md`: Empirical Phase 2 results, syscall overhead, context switch bottlenecks, optimization targets.
+
+---
+
 ## Architecture
 
-### Current (Phase 1)
+### Current (Phase 2)
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  Producer CLI    Consumer CLI    Broker CLI               │
+│  Producer CLI    Consumer CLI                            │
+├──────────────────────────────────────────────────────────┤
+│  Transport Abstraction — ITransport                      │
+├──────────────────────────────────────────────────────────┤
+│  Transport Driver — TcpTransport                         │
 ├──────────────────────────────────────────────────────────┤
 │  Broker Core — Topic Registry (unordered_map), Routing    │
 ├──────────────────────────────────────────────────────────┤
@@ -210,34 +253,45 @@ The `length` field always includes the 8-byte header itself.
 
 ### Build & Run
 
+#### Using CMake Presets (Recommended)
 ```bash
-# Configure
-cmake -B build -DCMAKE_BUILD_TYPE=Debug
+# Debug Build (with debug logging and test suite)
+cmake --preset linux-debug
+cmake --build --preset linux-debug -j
 
-# Build
-cmake --build build
+# Release Build (optimized -O3 for benchmarking)
+cmake --preset linux-release
+cmake --build --preset linux-release -j
 
-# Run the Broker (Terminal 1)
-./build/broker 9000
+# Run Unit & Integration Tests
+./build/linux-debug/tests/messaging_system_tests
 
-# Run a Consumer (Terminal 2)
-./build/consumer 127.0.0.1 9000 BTC_USD
+# Run Baseline Benchmarks (Release Mode)
+./build/linux-release/benchmarks/tcp_latency_benchmark
+./build/linux-release/benchmarks/tcp_throughput_benchmark
 
-# Run a Producer (Terminal 3)
-./build/producer 127.0.0.1 9000 BTC_USD
+# Run the Pub/Sub System
+# Terminal 1: Broker
+./build/linux-debug/broker 9000
+
+# Terminal 2: Consumer
+./build/linux-debug/consumer 127.0.0.1 9000 BTC_USD
+
+# Terminal 3: Producer
+./build/linux-debug/producer 127.0.0.1 9000 BTC_USD
 > price=105.2
 ```
 
 ---
 
-## Performance Goals
+## Performance Goals & Roadmap
 
-| Metric | Target (loopback) | Target (LAN, 1 Gbps) |
-|---|---|---|
-| p50 latency | < 10 μs | < 100 μs |
-| p99 latency | < 50 μs | < 500 μs |
-| Throughput | > 500K msg/s | > 100K msg/s |
-| Max connections | 10,000+ (Phase 2+) | 10,000+ |
+| Metric | Phase 2 Baseline (Measured) | Phase 3 Target (`epoll`) | Phase 5 Target (UDP Multicast) | Phase 7 Target (DPDK) |
+|---|---|---|---|---|
+| **p50 Latency** | **224.0 μs** | < 50 μs | < 10 μs | < 2 μs |
+| **p99 Tail Latency** | **794.2 μs** | < 150 μs | < 25 μs | < 5 μs |
+| **Throughput** | **217K msg/s** | > 500K msg/s | > 2M msg/s | > 10M msg/s |
+| **Max Connections** | ~100 (Thread/Conn) | 10,000+ | Unlimited (Hardware) | Hardware Line Rate |
 
 ---
 
@@ -251,7 +305,7 @@ All platform differences are resolved at **compile time** (`#ifdef _WIN32`) — 
 | Socket close | `::close()` | `closesocket()` |
 | Error code | `errno` | `WSAGetLastError()` |
 | WinSock init | N/A | `WinsockContext` RAII auto-init |
-| I/O multiplexing (Phase 2) | `epoll` | IOCP |
+| I/O multiplexing (Phase 3) | `epoll` | IOCP |
 | High-res timer (Phase 5) | `clock_gettime(CLOCK_MONOTONIC)` | `QueryPerformanceCounter` |
 
 ---
@@ -260,30 +314,47 @@ All platform differences are resolved at **compile time** (`#ifdef _WIN32`) — 
 
 ```
 ├── include/
+│   ├── broker/
+│   │   └── broker.hpp          # Centralized Broker with O(1) routing
 │   ├── network/
-│   │   ├── common.hpp          # Cross-platform socket types & macros
-│   │   ├── socket.hpp          # RAII Socket class
-│   │   └── messaging_node.hpp  # P2P node (accept, connect, broadcast)
-│   └── protocol/
-│       ├── message.hpp         # MessageHeader + endian-safe serialization
-│       └── framing.hpp         # FramedSocket + ParsedMessage [Phase 0]
+│   │   ├── common.hpp          # Cross-platform socket types & logging
+│   │   └── socket.hpp          # RAII BSD Socket with send_all/recv_exact
+│   ├── protocol/
+│   │   ├── message.hpp         # MessageHeader + endian-safe serialization
+│   │   └── framing.hpp         # FramedSocket + ParsedMessage adapter
+│   └── transport/
+│       ├── itransport.hpp      # ITransport abstract interface [Phase 2]
+│       └── tcp_transport.hpp   # TcpTransport implementation [Phase 2]
 ├── src/
 │   ├── app/
-│   │   ├── broker_main.cpp     # Broker CLI
-│   │   ├── consumer_main.cpp   # Consumer CLI
-│   │   └── producer_main.cpp   # Producer CLI
+│   │   ├── broker_main.cpp     # Broker executable
+│   │   ├── consumer_main.cpp   # Consumer executable (uses ITransport)
+│   │   └── producer_main.cpp   # Producer executable (uses ITransport)
 │   ├── broker/
-│   │   └── broker.cpp          # Centralized routing logic
+│   │   └── broker.cpp          # Topic registry & fan-out engine
 │   ├── network/
-│   │   └── socket.cpp          # RAII BSD Socket
-│   └── protocol/
-│       └── framing.cpp         # [Phase 0]
+│   │   └── socket.cpp          # RAII BSD Socket implementation
+│   ├── protocol/
+│   │   └── framing.cpp         # Framing adapter implementation
+│   └── transport/
+│       └── tcp_transport.cpp   # TcpTransport driver implementation
+├── benchmarks/
+│   ├── stats_helper.hpp        # Percentile calculation engine (p50, p90, p99, p99.9)
+│   ├── tcp_latency_benchmark.cpp    # Round-trip latency benchmark
+│   └── tcp_throughput_benchmark.cpp # Sustained throughput & bandwidth benchmark
+├── tests/
+│   ├── test_app.cpp            # Basic sanity tests
+│   └── test_transport.cpp      # Unit & integration tests for ITransport
 ├── docs/
 │   └── DESIGN.md               # Living design document
 ├── knowledge_base/
 │   ├── 00_index.md             # Master index + glossary
-│   └── phase_0/                # 138 KB of Phase 0 reference docs
-├── benchmarks/
-├── tests/
-└── CMakeLists.txt
+│   ├── phase_0/                # 5 foundation bug fix articles
+│   ├── phase_1/                # 3 pub/sub and binary protocol articles
+│   └── phase_2/                # 3 transport abstraction & benchmarking articles
+├── scripts/
+│   ├── build.sh / build.ps1    # Automated preset builders
+│   └── run_all.sh / run_all.ps1# Multi-node launch scripts
+├── CMakeLists.txt
+└── CMakePresets.json
 ```

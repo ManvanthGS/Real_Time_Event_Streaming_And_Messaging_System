@@ -1,2 +1,8 @@
 add_executable(perf_overhead perf_overhead.cpp)
 target_link_libraries(perf_overhead PRIVATE messaging_system)
+
+add_executable(tcp_latency_benchmark tcp_latency_benchmark.cpp)
+target_link_libraries(tcp_latency_benchmark PRIVATE messaging_core)
+
+add_executable(tcp_throughput_benchmark tcp_throughput_benchmark.cpp)
+target_link_libraries(tcp_throughput_benchmark PRIVATE messaging_core)

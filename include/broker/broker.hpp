@@ -50,6 +50,8 @@ class Broker
     void removeClient(SocketHandle handle);
 
     std::atomic<bool> m_running;
+    Socket m_listener;
+    std::thread m_acceptThread;
 
     // Active connections
     std::mutex m_peersMutex;

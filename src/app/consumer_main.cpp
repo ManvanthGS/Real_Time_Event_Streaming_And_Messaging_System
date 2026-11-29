@@ -1,6 +1,6 @@
-#include "network/socket.hpp"
-#include "protocol/framing.hpp"
+#include "transport/tcp_transport.hpp"
 #include <iostream>
+#include <memory>
 #include <string>
 
 int main(int argc, char* argv[])
@@ -15,17 +15,20 @@ int main(int argc, char* argv[])
     int port = std::stoi(argv[2]);
     std::string topic = argv[3];
 
-    Socket sock;
-    if (!sock.create() || !sock.connect(ip, port))
+    std::unique_ptr<messaging::ITransport> transport = std::make_unique<messaging::TcpTransport>();
+    if (!transport->connect(ip, port))
     {
         std::cerr << "Failed to connect to broker at " << ip << ":" << port << "\n";
         return 1;
     }
 
-    FramedSocket framed(sock);
+    // Register callback for the subscribed topic
+    bool sub_ok = transport->subscribe(topic, [](const std::string& top, const std::vector<uint8_t>& payload) {
+        std::string text(payload.begin(), payload.end());
+        std::cout << "[" << top << "] " << text << "\n" << std::flush;
+    });
 
-    // Send SUBSCRIBE message
-    if (!framed.send_message(MessageType::SUBSCRIBE, topic, ""))
+    if (!sub_ok)
     {
         std::cerr << "Failed to send subscribe request.\n";
         return 1;
@@ -33,18 +36,13 @@ int main(int argc, char* argv[])
 
     std::cout << "Subscribed to [" << topic << "]. Waiting for messages...\n";
 
-    ParsedMessage msg;
-    while (framed.recv_message(msg))
+    // Run event loop to pump incoming messages
+    while (transport->is_connected())
     {
-        if (msg.type == MessageType::DATA)
+        int res = transport->poll(500); // 500ms timeout check
+        if (res < 0)
         {
-            std::string payload(msg.payload.begin(), msg.payload.end());
-            std::cout << "[" << msg.topic << "] " << payload << "\n";
-        }
-        else
-        {
-            std::cout << "[Warning] Received unexpected message type: " 
-                      << static_cast<int>(msg.type) << "\n";
+            break; // Disconnected
         }
     }
 

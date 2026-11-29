@@ -10,10 +10,12 @@ enable_testing()
 
 add_executable(messaging_system_tests
     test_app.cpp
+    test_transport.cpp
 )
 
 target_link_libraries(messaging_system_tests
     PRIVATE
+        messaging_core
         messaging_system
         GTest::gtest_main
 )

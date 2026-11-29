@@ -1,7 +1,7 @@
 # Real-Time Event Streaming & Messaging System — Design Document
 
 > **Living Document** — updated at the end of every phase.
-> Last updated: **Phase 0 — Foundation Bug Fixes**
+> Last updated: **Phase 2 — Abstraction Layer & Baseline Benchmarking**
 
 ---
 
@@ -298,18 +298,64 @@ The ref-count keeps the `Socket` alive even if another thread erases it from the
 
 ---
 
-### 🔲 Phase 2 — Abstraction Layer & Baseline Benchmarking (NEXT)
+### ✅ Phase 2 — Abstraction Layer & Baseline Benchmarking (COMPLETE)
 
-**Goal:** Prepare the codebase for multiple transport strategies and establish a TCP performance baseline.
+**Goal:** Decouple application logic from network transport details and establish an empirical performance baseline for the Centralized TCP Broker.
 
-**Planned additions:**
-- `ITransport` interface to decouple Application logic from Network logic.
-- Refactor existing TCP client/broker behind `TcpTransport`.
-- Build `benchmarks/` to measure p50/p99 latency and throughput for the basic TCP mode.
+#### Architectural Improvements & Key Design Decisions
+
+| Component | Purpose | Implementation Details |
+|---|---|---|
+| **Transport Abstraction** | Decoupling application from protocol | `ITransport` abstract base class defining `connect()`, `disconnect()`, `publish()`, `subscribe()`, `poll()`, and `start()`. Producers and Consumers no longer touch raw sockets, file descriptors, or framing logic. |
+| **TCP Transport Driver** | Production TCP implementation | `TcpTransport` implements `ITransport` wrapping `Socket` and `FramedSocket`. Features thread-safe publishing (`m_sendMutex`), single-wire subscription multiplexing, and clean background or polled message pumping. |
+| **Deadlock Prevention** | Safe user callbacks | `TcpTransport::dispatch` employs the **Snapshot Pattern**: subscriber callback lists are copied under `m_subMutex` and executed *outside* the lock, allowing callbacks to safely call `publish()` or `subscribe()`. |
+| **Clean Broker Lifecycle** | Graceful stop and joinable threads | Refactored `Broker` to retain `m_listener` as a member. Replaced blocking `accept()` with a 100ms `select()` timeout check on `m_running`. Calling `Broker::stop()` now cleanly unblocks and joins `m_acceptThread` in under 100ms, eliminating hung processes and port bind collisions. |
+| **Latency Benchmark** | High-precision RTT profiling | `tcp_latency_benchmark` measures round-trip time across 10,000 samples per payload size (64B, 256B, 1KB), computing min, p50, p90, p99, p99.9, max, mean, and standard deviation. |
+| **Throughput Benchmark** | Saturation and bandwidth profiling | `tcp_throughput_benchmark` measures sustained message rates (msg/s) and bandwidth (MB/s) by streaming up to 50,000 continuous frames through the broker. |
+
+#### Empirical Baseline Benchmark Results (`linux-release`, -O3)
+
+**1. Round-Trip Latency (RTT Baseline):**
+| Payload Size | Min Latency | p50 (Median) | p90 | p99 (Tail) | p99.9 (Extreme) | Max Latency | Mean | Std Dev |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **64 Bytes** | 155.10 μs | **224.00 μs** | 337.50 μs | **794.20 μs** | 2,034.90 μs | 3,552.60 μs | 258.14 μs | 138.08 μs |
+| **256 Bytes** | 74.40 μs | **233.40 μs** | 362.80 μs | **877.10 μs** | 1,977.50 μs | 4,346.50 μs | 272.69 μs | 146.15 μs |
+| **1,024 Bytes** | 166.30 μs | **233.30 μs** | 341.70 μs | **599.10 μs** | 1,223.60 μs | 3,197.80 μs | 258.97 μs | 94.11 μs |
+
+**2. Sustained Throughput (Baseline):**
+| Payload Size | Message Count | Throughput | Bandwidth | Avg Time / Msg |
+| :--- | :--- | :--- | :--- | :--- |
+| **64 Bytes** | 50,000 | **207,759 msg/s** | 12.68 MB/s | 4.81 μs |
+| **256 Bytes** | 50,000 | **217,175 msg/s** | 53.02 MB/s | 4.60 μs |
+| **1,024 Bytes** | 30,000 | **163,489 msg/s** | 159.66 MB/s | 6.12 μs |
+| **8,192 Bytes** | 10,000 | **97,879 msg/s** | **764.68 MB/s** | 10.22 μs |
+
+#### Files Changed & Components Added
+
+| File | Change |
+|---|---|
+| `include/transport/itransport.hpp` | **New** — Abstract transport interface defining protocol-agnostic API. |
+| `include/transport/tcp_transport.hpp` | **New** — `TcpTransport` class declaration with thread-safe publish/subscribe. |
+| `src/transport/tcp_transport.cpp` | **New** — `TcpTransport` implementation with polling and background execution. |
+| `benchmarks/stats_helper.hpp` | **New** — Percentile and distribution statistics calculation engine. |
+| `benchmarks/tcp_latency_benchmark.cpp` | **New** — End-to-end ping-pong RTT latency benchmark suite. |
+| `benchmarks/tcp_throughput_benchmark.cpp` | **New** — Sustained throughput and bandwidth stress tester. |
+| `tests/test_transport.cpp` | **New** — Unit and integration tests for `TcpTransport` and `ITransport`. |
+| `src/app/producer_main.cpp` | Refactored to use `ITransport` abstraction. |
+| `src/app/consumer_main.cpp` | Refactored to use `ITransport` abstraction. |
+| `include/broker/broker.hpp` | Added `m_listener` and `m_acceptThread` for clean joinable shutdown. |
+| `src/broker/broker.cpp` | Added `select()` timeout to `acceptLoop()` for non-blocking termination. |
+| `CMakeLists.txt` & `benchmarks/CMakeLists.txt` | Integrated `tcp_transport`, new benchmarks, and updated presets. |
+
+#### Knowledge Base Entries Created
+
+- `knowledge_base/phase_2/01_transport_abstraction.md`
+- `knowledge_base/phase_2/02_measuring_latency.md`
+- `knowledge_base/phase_2/03_baseline_performance_analysis.md`
 
 ---
 
-### 🔲 Phase 3 — TCP Optimization: Event Loops (epoll/IOCP)
+### 🔲 Phase 3 — TCP Optimization: Event Loops (epoll/IOCP) (NEXT)
 
 **Goal:** Push the centralized TCP Broker strategy to its maximum potential.
 

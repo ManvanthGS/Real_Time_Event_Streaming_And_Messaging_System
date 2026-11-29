@@ -11,6 +11,7 @@ add_library(messaging_core STATIC
     src/network/socket.cpp
     src/protocol/framing.cpp
     src/broker/broker.cpp
+    src/transport/tcp_transport.cpp
 )
 
 target_include_directories(messaging_core

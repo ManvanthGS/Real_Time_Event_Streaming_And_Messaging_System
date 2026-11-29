@@ -2,5 +2,5 @@
 
 void print_hello()
 {
-    std::cout << "Hello, World!" << std::endl;
+    std::cout << "Hello, Market Engine!" << std::endl;
 }

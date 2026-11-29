@@ -40,17 +40,16 @@
 | [02_hash_tables_for_routing.md](phase_1/02_hash_tables_for_routing.md) | `std::unordered_map` internals, load factor, rehashing, O(1) routing |
 | [03_binary_protocol_design.md](phase_1/03_binary_protocol_design.md) | Self-describing vs schema-based formats, Protobuf vs hand-rolled binary |
 
----
-
-## Phase 2 — Abstraction Layer & Baseline Benchmarking *(coming soon)*
+## Phase 2 — Abstraction Layer & Baseline Benchmarking
 
 > Theme: Preparing the codebase for multiple transport strategies.
-> Core concepts: Interfaces, latency percentiles, benchmarking.
+> Core concepts: Interfaces, latency percentiles, benchmarking, baseline profiling.
 
 | File | Topic |
 |---|---|
-| `phase_2/01_transport_abstraction.md` | Dependency injection, interfaces vs inheritance |
-| `phase_2/02_measuring_latency.md` | p50, p99, coordinated omission, HDR histogram |
+| [01_transport_abstraction.md](phase_2/01_transport_abstraction.md) | `ITransport` interface, dynamic vs static polymorphism, push vs pull event dispatch |
+| [02_measuring_latency.md](phase_2/02_measuring_latency.md) | p50/p90/p99/p99.9 percentiles, Coordinated Omission, monotonic clocks vs rdtsc |
+| [03_baseline_performance_analysis.md](phase_2/03_baseline_performance_analysis.md) | Empirical Phase 2 baseline numbers (latency & throughput), hot path breakdown |
 
 ---
 
